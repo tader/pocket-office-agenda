@@ -82,6 +82,8 @@ class AgendaNativeUiTest {
   command("agenda.busy").action();val date=get(book,"date") as java.time.LocalDate;command("agenda.next").action();assertEquals(date.plusWeeks(4),get(book,"date"))
   assertFalse(AgendaUiEngineShadow.calls.any{it in listOf("agenda_put","agenda_delete","office_calendar_submit")})
  }
+ /** The calendar colour is a round bullet; legacy Robolectric graphics only fill rectangles, so render natively. */
+ @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
  @Test fun weekViewPaintsCalendarColorInsideTheEntryClip(){
   AgendaUiEngineShadow.entries=JSONArray().put(JSONObject().put("id","color-event").put("title","Colored event").put("calendarKey","fixture").put("date",java.time.LocalDate.now().toString()).put("time","09:00"))
   val root=AgendaApp().create(host);activity.setContentView(root);idle();val book=all(root).first{it.javaClass.simpleName=="AgendaBook"}

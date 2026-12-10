@@ -15,6 +15,9 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** Width in dp of the calendar-colour bullet slot before an entry's time or task marker. */
+private const val BULLET_WIDTH=12f
+
 class AgendaApp(private val database:String="pocket.sqlite",private val documentId:Long?=null):EpocApp {
  override val name="Agenda"
  override fun create(host:EpocHost):View {
@@ -48,6 +51,7 @@ private class AgendaBook(val host:EpocHost,database:String,private var requested
   EpocCommand("Volgende periode",id="agenda.next",group="Beeld",menuPath=listOf("Navigatie"),shortcutLabel="PgDn"){period(1)},
   EpocCommand("Kalenders…",id="agenda.calendars",group="Beeld",menuPath=listOf("Kalenders")){selectCalendars()},
   EpocCommand("Kalendersets…",id="agenda.calendar-sets",group="Beeld",menuPath=listOf("Kalenders")){manageCalendars()},
+  EpocCommand(UiStyle.label("Show calendar names","Kalendernamen tonen"),id="agenda.calendar-names",group="Beeld",menuPath=listOf("Kalenders"),checkedNow={showCalendarNames}){showCalendarNames=!showCalendarNames;preferences.edit().putBoolean("calendar-prefix",showCalendarNames).apply();invalidate()},
   EpocCommand("Agenda-opdrachten",id="agenda.commands",group="Extra"){showCommands()}
  ) }
  override fun menuOrder()=AppMenus.order("Agenda")
@@ -82,6 +86,8 @@ private class AgendaBook(val host:EpocHost,database:String,private var requested
  private var workStart=preferences.getInt("work-start",9)
  private var workEnd=preferences.getInt("work-end",17)
  private var showDone=preferences.getBoolean("busy-done",true)
+ /** Prefix entry titles with "[calendar] " when several calendars are shown. */
+ private var showCalendarNames=preferences.getBoolean("calendar-prefix",true)
  private data class OverviewHit(val rect:RectF,val date:LocalDate,val at:Int?)
  private val overviewHits=mutableListOf<OverviewHit>()
  private fun rebuildOverview(){
@@ -132,6 +138,8 @@ private class AgendaBook(val host:EpocHost,database:String,private var requested
  private val monthFormat get()=DateTimeFormatter.ofPattern("LLLL yyyy",locale)
  private val scale=resources.displayMetrics.density
  private fun dp(v:Float)=v*scale
+ /** Filled calendar-colour bullet in a [BULLET_WIDTH] dp slot starting at [x], centred on [cy]; outlined in paper on a selected row. */
+ private fun bullet(canvas:Canvas,x:Float,cy:Float,c:Int,selected:Boolean){val r=dp(4f);paint.style=Paint.Style.FILL;paint.color=c;canvas.drawCircle(x+dp(BULLET_WIDTH/2f),cy,r,paint);if(selected){paint.style=Paint.Style.STROKE;paint.strokeWidth=dp(1f);paint.color=paper;canvas.drawCircle(x+dp(BULLET_WIDTH/2f),cy,r,paint);paint.style=Paint.Style.FILL}}
  init {
   descriptionUi("Agenda weekboek")
   isFocusable=true;isFocusableInTouchMode=true;setBackgroundColor(paper)
@@ -154,7 +162,7 @@ private class AgendaBook(val host:EpocHost,database:String,private var requested
  }
  private fun calendarTitle(e:JSONObject):String{
   val key=e.optString("calendarKey");val label=(0 until calendarSources.length()).map{calendarSources.getJSONObject(it)}.firstOrNull{it.optString("sourceId")==key}?.optString("label")?:(0 until offlineCalendars.length()).map{offlineCalendars.getJSONObject(it)}.firstOrNull{it.optString("calendarKey")==key}?.optString("label")
-  return if((calendarSources.length()>1||e.has("offlineDocumentId"))&&!label.isNullOrBlank())"[$label] "+entryTitle(e)else entryTitle(e)
+  return if(showCalendarNames&&(calendarSources.length()>1||e.has("offlineDocumentId"))&&!label.isNullOrBlank())"[$label] "+entryTitle(e)else entryTitle(e)
  }
  private fun color(key:String):Int{
   val custom=(0 until appearances.length()).map{appearances.getJSONObject(it)}.firstOrNull{it.optString("calendarKey")==key}?.optString("color").orEmpty()
@@ -332,12 +340,12 @@ private class AgendaBook(val host:EpocHost,database:String,private var requested
     if(index==null){
      if(selected){paint.color=ink;canvas.drawRoundRect(left+dp(3f),y+dp(3f),left+dp(9f),y+dp(19f),dp(2f),dp(2f),paint)}
     }else{
-     val e=entries.getJSONObject(index);val marker=e.optString("time").ifEmpty{if(e.optBoolean("task")){if(e.optBoolean("done"))"☑" else "☐"}else "•"}
-     paint.textSize=dp(14f);val markerWidth=paint.measureText(marker)+dp(6f)
-     if(selected){paint.color=ink;canvas.drawRect(left,y,left+markerWidth,y+dp(20f),paint)}
-     paint.color=if(selected)paper else ink;canvas.drawText(marker,left+dp(3f),baseline,paint)
-     paint.color=color(e.optString("calendarKey"));canvas.drawRect(left,y,left+dp(2f),y+dp(20f),paint)
-     paint.color=ink;val text=calendarTitle(e);val textX=left+markerWidth+dp(4f);canvas.drawText(text,textX,baseline,paint)
+     val e=entries.getJSONObject(index);val marker=e.optString("time").ifEmpty{if(e.optBoolean("task")){if(e.optBoolean("done"))"☑" else "☐"}else ""}
+     paint.textSize=dp(14f);val markerWidth=paint.measureText(marker)+dp(6f);val markerX=left+BULLET_WIDTH*scale
+     if(selected){paint.color=ink;canvas.drawRect(left,y,markerX+markerWidth,y+dp(20f),paint)}
+     bullet(canvas,left,y+dp(10f),color(e.optString("calendarKey")),selected)
+     paint.color=if(selected)paper else ink;canvas.drawText(marker,markerX+dp(3f),baseline,paint)
+     paint.color=ink;val text=calendarTitle(e);val textX=markerX+markerWidth+dp(4f);canvas.drawText(text,textX,baseline,paint)
      if(e.optBoolean("done"))canvas.drawLine(textX,baseline-dp(5f),textX+paint.measureText(text),baseline-dp(5f),paint)
     }
     hits.add(RectF(left,y,edge,y+dp(23f)) to (d to index))
@@ -409,7 +417,7 @@ private class AgendaBook(val host:EpocHost,database:String,private var requested
   for(column in 0..1){
    val x=column*columnWidth;val saved=canvas.save();canvas.clipRect(x,bottom,x+columnWidth-dp(5f),detailBottom)
    for(row in 0 until (list.size+1)/2){val span=list.getOrNull(row*2+column)?:continue;val y=bottom+dp(3f)+row*line-detailsScroll;if(y+line<bottom||y>detailBottom)continue
-    val e=entries.getJSONObject(span.index);rect(RectF(x+dp(6f),y+dp(2f),x+dp(9f),y+line-dp(2f)),color(e.optString("calendarKey")))
+    val e=entries.getJSONObject(span.index);bullet(canvas,x+dp(3f),y+line/2f,color(e.optString("calendarKey")),false)
     text(((if(e.optBoolean("done"))"✓ "else "")+e.optString("time")+" "+calendarTitle(e)).trim(),x+dp(13f),y+dp(13f)*fontScale)
    };canvas.restoreToCount(saved)
   }
@@ -485,11 +493,12 @@ private class AgendaBook(val host:EpocHost,database:String,private var requested
     val rowSave=canvas.save();canvas.clipRect(left,y,edge,bottom)
     for((position,index)in row.indices.withIndex()){
      val e=entries.getJSONObject(index);val entryY=y+dp(3f)+row.slots[position]*line;val baseline=entryY+dp(16f);val selected=index==selectedEntry
-     val marker=e.optString("time").ifEmpty{if(e.optBoolean("task")){if(e.optBoolean("done"))"☑" else "☐"}else "•"}
-     paint.textSize=dp(14f);paint.typeface=Typeface.DEFAULT;val markerWidth=paint.measureText(marker)+dp(6f)
-     if(selected){paint.color=ink;canvas.drawRect(left,entryY,left+markerWidth,entryY+dp(20f),paint)}
-     paint.color=if(selected)paper else ink;canvas.drawText(marker,left+dp(3f),baseline,paint);paint.color=color(e.optString("calendarKey"));canvas.drawRect(left,entryY,left+dp(2f),entryY+line,paint)
-     paint.color=ink;val title=calendarTitle(e);val textX=left+markerWidth+dp(4f);canvas.drawText(title,textX,baseline,paint)
+     val marker=e.optString("time").ifEmpty{if(e.optBoolean("task")){if(e.optBoolean("done"))"☑" else "☐"}else ""}
+     paint.textSize=dp(14f);paint.typeface=Typeface.DEFAULT;val markerWidth=paint.measureText(marker)+dp(6f);val markerX=left+BULLET_WIDTH*scale
+     if(selected){paint.color=ink;canvas.drawRect(left,entryY,markerX+markerWidth,entryY+dp(20f),paint)}
+     bullet(canvas,left,entryY+dp(10f),color(e.optString("calendarKey")),selected)
+     paint.color=if(selected)paper else ink;canvas.drawText(marker,markerX+dp(3f),baseline,paint)
+     paint.color=ink;val title=calendarTitle(e);val textX=markerX+markerWidth+dp(4f);canvas.drawText(title,textX,baseline,paint)
      if(e.optBoolean("done"))canvas.drawLine(textX,baseline-dp(5f),textX+paint.measureText(title),baseline-dp(5f),paint)
      val rect=RectF(left,maxOf(top,entryY),edge,minOf(height.toFloat(),entryY+line));if(rect.height()>0)dayHits.add(DayHit(rect,index,parse(e.optString("time"))))
     }
